@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>分布式课程证书管理DApp系统</title>
+  <link rel="stylesheet" href="https://unpkg.com/element-ui/lib/theme-chalk/index.css">
+</head>
+<body class="bg-gray-50">
+  <div id="app" style="padding: 30px;">
+    <el-container style="background: #fff; border-radius: 8px; box-shadow: 0 2px 12px 0 rgba(0,0,0,0.1);">
+      <el-header style="text-align:center; font-size:26px; font-weight:bold; color:#409EFF; padding-top:20px;">
+        🎓 以太坊分布式课程证书管理系统
+      </el-header>
+      
+      <el-main style="margin-top: 20px;">
+        <el-tabs v-model="activeTab" type="border-card">
+          
+          <el-tab-pane label="🔍 证书验真查询" name="query">
+            <el-row :gutter="20">
+              <el-col :span="16">
+                <el-input v-model="queryIdCard" placeholder="请输入需要查验的学员身份证号" prefix-icon="el-icon-search"></el-input>
+              </el-col>
+              <el-col :span="6">
+                <el-button type="primary" @click="searchCert" icon="el-icon-cpu">调取区块链数据</el-button>
+              </el-col>
+            </el-row>
+
+            <el-table :data="certList" border style="margin-top:20px; width: 100%">
+              <el-table-column prop="index" label="证书索引" width="90" align="center"></el-table-column>
+              <el-table-column prop="courseName" label="修读课程名称" width="180"></el-table-column>
+              <el-table-column prop="issueDate" label="官方颁发日期" width="140"></el-table-column>
+              <el-table-column prop="certHash" label="链上资产哈希值（唯一存证）"></el-table-column>
+              <el-table-column prop="isValid" label="存证状态" width="120" align="center">
+                <template slot-scope="scope">
+                  <el-tag :type="scope.row.isValid === '有效' ? 'success' : 'danger'" disable-transitions>
+                    {{ scope.row.isValid }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+            </el-table>
+          </el-tab-pane>
+
+          <el-tab-pane label="🛠️ 授权机构管理端" name="admin">
+            <el-row :gutter="40">
+              <el-col :span="12">
+                <el-card class="box-card">
+                  <div slot="header" class="clearfix"><span style="font-weight:bold;color:#67C23A;">✍️ 签署并签发新证书</span></div>
+                  <el-form :model="issueForm" label-width="90px" size="small">
+                    <el-form-item label="身份证号"><el-input v-model="issueForm.idCard"></el-input></el-form-item>
+                    <el-form-item label="课程名称"><el-input v-model="issueForm.courseName"></el-input></el-form-item>
+                    <el-form-item label="颁发日期"><el-input v-model="issueForm.issueDate" placeholder="如 2026-06-13"></el-input></el-form-item>
+                    <el-form-item label="证书哈希"><el-input v-model="issueForm.certHash" placeholder="密文哈希或唯一序列号"></el-input></el-form-item>
+                    <el-form-item>
+                      <el-button type="success" @click="issueCert" style="width:100%">广播交易至以太坊网络</el-button>
+                    </el-form-item>
+                  </el-form>
+                  <div v-if="issueRes" style="margin-top:15px; font-size:12px; word-break:break-all; background:#f4f4f5; padding:10px; border-radius:4px;">{{ issueRes }}</div>
+                </el-card>
+              </el-col>
+              
+              <el-col :span="12">
+                <el-card class="box-card">
+                  <div slot="header" class="clearfix"><span style="font-weight:bold;color:#F56C6C;">❌ 废弃与撤销上链存证</span></div>
+                  <el-form :model="revokeForm" label-width="90px" size="small">
+                    <el-form-item label="身份证号"><el-input v-model="revokeForm.idCard"></el-input></el-form-item>
+                    <el-form-item label="证书索引"><el-input v-model.number="revokeForm.certIndex" type="number" placeholder="请输入表格中的证书索引"></el-input></el-form-item>
+                    <el-form-item>
+                      <el-button type="danger" @click="revokeCert" style="width:100%">发起状态变更擦除交易</el-button>
+                    </el-form-item>
+                  </el-form>
+                  <div v-if="revokeRes" style="margin-top:15px; font-size:12px; word-break:break-all; background:#f4f4f5; padding:10px; border-radius:4px;">{{ revokeRes }}</div>
+                </el-card>
+              </el-col>
+            </el-row>
+          </el-tab-pane>
+
+        </el-tabs>
+      </el-main>
+    </el-container>
+  </div>
+
+  <script src="https://unpkg.com/vue@2/dist/vue.js"></script>
+  <script src="https://unpkg.com/element-ui/lib/index.js"></script>
+  <script src="https://unpkg.com/axios/dist/axios.min.js"></script>
+
+  <script>
+    new Vue({
+      el: '#app',
+      data() {
+        return {
+          activeTab: 'query',
+          queryIdCard: '',
+          certList: [],
+          issueForm: { idCard: '', courseName: '', issueDate: '', certHash: '' },
+          issueRes: '',
+          revokeForm: { idCard: '', certIndex: 0 },
+          revokeRes: ''
+        }
+      },
+      methods: {
+        // 1. 查询证书（已升级为一键全量拉取，秒级响应）
+        async searchCert() {
+          this.certList = [];
+          if(!this.queryIdCard) return this.$message.warning("请输入身份证号");
+          
+          try {
+            let res = await axios.get(`http://localhost:3000/api/getAllCerts?idCard=${this.queryIdCard}`);
+            if(res.data.code === 200) {
+              this.certList = res.data.data;
+              if(this.certList.length === 0) {
+                this.$message.info("该学员在当前区块链网络中暂无存证记录");
+              } else {
+                this.$message.success("链上区块状态同步成功！");
+              }
+            } else {
+              this.$message.error(res.data.msg);
+            }
+          } catch (e) {
+            this.$message.error("无法连接到后端服务层，请确认服务器已开机");
+          }
+        },
+
+        // 2. 颁发证书
+        async issueCert() {
+          this.issueRes = '';
+          let form = this.issueForm;
+          if(!form.idCard || !form.courseName || !form.issueDate || !form.certHash) {
+            return this.$message.warning("证书元数据不完整，拒绝发起交易");
+          }
+          try {
+            let res = await axios.post("http://localhost:3000/api/issue", form);
+            if(res.data.code === 200) {
+              this.issueRes = `✅ 广播成功！交易已被打包进区块。Hash: ${res.data.txHash}`;
+              this.$message.success("存证证书颁发成功！");
+              this.issueForm = { idCard: '', courseName: '', issueDate: '', certHash: '' };
+            } else {
+              this.issueRes = `❌ 链端拒收：${res.data.msg}`;
+            }
+          } catch (e) {
+            this.issueRes = "API网关断开连接";
+          }
+        },
+
+        // 3. 撤销证书
+        async revokeCert() {
+          this.revokeRes = '';
+          let form = this.revokeForm;
+          if(!form.idCard || form.certIndex === undefined) {
+            return this.$message.warning("必须指定需废弃的证书身份和索引");
+          }
+          try {
+            let res = await axios.post("http://localhost:3000/api/revoke", form);
+            if(res.data.code === 200) {
+              this.revokeRes = `❌ 废弃状态变更上链成功！TxHash: ${res.data.txHash}`;
+              this.$message.success("证书状态更新成功！");
+            } else {
+              this.revokeRes = `❌ 撤销失败：${res.data.msg}`;
+            }
+          } catch (e) {
+            this.revokeRes = "API网关响应异常";
+          }
+        }
+      }
+    })
+  </script>
+</body>
+</html>
